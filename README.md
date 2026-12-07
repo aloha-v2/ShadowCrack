@@ -6,9 +6,9 @@ ShadowCrack — проект, посвящённый разработке сам
 
 ## Реализованные кряки
 - Geometry Dash
+- Among Us
 
 ## В планах
-- Among Us
 - Assetto Corsa
 - Portal 2
 - Mafia: Definitive Edition
