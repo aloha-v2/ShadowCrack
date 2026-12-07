@@ -107,3 +107,4 @@ ShadowCrack — проект, посвящённый разработке сам
 - Mortal Kombat 11
 - Mortal Kombat X
 - Mortal Kombat 1
+- Red Dead Redemption 2
