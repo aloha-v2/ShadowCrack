@@ -17,7 +17,6 @@ ShadowCrack — проект, посвящённый разработке сам
 - Terraria
 - The Forest
 - Untitled Goose Game
-- Soundpad
 - Chuchel
 - Half-Life 2
 - Limbo
@@ -25,3 +24,86 @@ ShadowCrack — проект, посвящённый разработке сам
 - Undertale
 - Mortal Shell
 - Samson
+- Portal
+- Detroit: Become Human
+- Hello Neighbor
+- PAYDAY 2
+- People Playground
+- Cyberpunk 2077
+- Metro 2033 Redux
+- PEAK
+- Dying Light
+- Raft
+- Hotline Miami
+- Don't Starve Together
+- The Elder Scrolls V: Skyrim Special Edition
+- Human Fall Flat
+- Subnautica
+- Buckshot Roulette
+- Soundpad
+- BeamNG.drive
+- Outlast
+- Marvel's Spider-Man 2
+- MECCHA CHAMELEON
+- S.T.A.L.K.E.R. 2: Heart of Chornobyl
+- Five Nights at Freddy's 2
+- Ведьмак 3: Дикая Охота
+- God of War
+- Grand Theft Auto V
+- Content Warning
+- Euro Truck Simulator 2
+- Machinarium
+- Half-Life
+- Hollow Knight
+- POSTAL 2
+- Sons Of The Forest
+- TEKKEN 7
+- Atomic Heart
+- Forza Horizon 5
+- Sand:box
+- RoboCop: Rogue City
+- Goat Simulator
+- Garry's Mod
+- Brick Rigs
+- Lossless Scaling
+- Хаус Флиппер
+- 007 First Light
+- Fallout 4
+- R.E.P.O.
+- Grand Theft Auto: San Andreas
+- Teardown
+- MiSide
+- SUPERHOT
+- Mafia: The Old Country
+- The Long Drive
+- Factorio
+- Townscaper
+- Slime Rancher
+- DOOM
+- Призрак Цусимы: Режиссёрская версия
+- Cuphead
+- Dying Light 2 Stay Human
+- Green Hell
+- RV There Yet?
+- Rust
+- Backrooms
+- My Summer Car
+- Hello Neighbor 2
+- TEKKEN 8
+- Stray
+- Granny
+- ARC Raiders
+- Subnautica 2
+- DELTARUNE
+- Sifu
+- GoreBox
+- Sleeping Dogs: Definitive Edition
+- Assassin’s Creed Shadows
+- Schedule I
+- Plants vs. Zombies
+- Brotato
+- ELDEN RING
+- Frostpunk
+- Mortal Kombat 11
+- Mortal Kombat X
+- Mortal Kombat 1
