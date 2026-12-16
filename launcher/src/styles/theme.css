@@ -1,0 +1,87 @@
+/* T-0.6: токены темы. Компоненты берут цвета только отсюда (var(--…)), без хардкода.
+   Тема выбирается атрибутом data-theme на <html> (см. src/lib/theme.ts). */
+
+/* ---------- Тёмная тема (по умолчанию) ---------- */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Фон окна: RGB без альфы — альфу задаёт эффект фона (acrylic/mica) в index.css */
+  --bg-rgb: 15 13 21;
+
+  /* Плотность фона окна для разных состояний эффекта */
+  --alpha-solid: 1;
+  --alpha-acrylic: 0.3;
+  --alpha-acrylic-ready: 0.46;
+  --alpha-mica: 0.55;
+  --alpha-mica-ready: 0.72;
+  --alpha-resizing: 0.94;
+
+  --surface: rgb(255 255 255 / 0.04);
+  --surface-hover: rgb(255 255 255 / 0.08);
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.16);
+
+  --text: #e8e6ef;
+  --text-muted: #a9a4bd;
+  --text-control: #cfcbe0;
+
+  /* Фиолетовый акцент */
+  --accent: #8b5cf6;
+  --accent-hover: #a78bfa;
+  --accent-active: #7c3aed;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgb(139 92 246 / 0.18);
+  --accent-edge: rgb(139 92 246 / 0.45);
+
+  --danger: #e5484d;
+  --danger-contrast: #ffffff;
+
+  --track: rgb(255 255 255 / 0.1);
+}
+
+/* ---------- Светлая тема (заготовка; полная проверка — T-9.1) ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-rgb: 246 244 252;
+
+  --alpha-solid: 1;
+  --alpha-acrylic: 0.55;
+  --alpha-acrylic-ready: 0.7;
+  --alpha-mica: 0.7;
+  --alpha-mica-ready: 0.82;
+  --alpha-resizing: 0.96;
+
+  --surface: rgb(0 0 0 / 0.04);
+  --surface-hover: rgb(0 0 0 / 0.07);
+  --border: rgb(0 0 0 / 0.1);
+  --border-strong: rgb(0 0 0 / 0.2);
+
+  --text: #1c1a24;
+  --text-muted: #5f5a73;
+  --text-control: #3b3750;
+
+  --accent: #7c3aed;
+  --accent-hover: #8b5cf6;
+  --accent-active: #6d28d9;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgb(124 58 237 / 0.14);
+  --accent-edge: rgb(124 58 237 / 0.4);
+
+  --danger: #d12d33;
+  --danger-contrast: #ffffff;
+
+  --track: rgb(0 0 0 / 0.1);
+}
+
+/* ---------- Размеры и скругления (общие для обеих тем) ---------- */
+:root {
+  /* --window-radius-base приходит из Rust (get_window_style) и совпадает с системным скруглением */
+  --window-radius: var(--window-radius-base, 18px);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --header-height: 44px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}

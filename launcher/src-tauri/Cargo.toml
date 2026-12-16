@@ -1,0 +1,31 @@
+[package]
+name = "shadowcrack"
+version = "0.1.0"
+description = "SC (ShadowCrack) — лаунчер игр"
+authors = ["Aloha V2"]
+edition = "2021"
+
+[lib]
+name = "shadowcrack_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+# Второй запуск лаунчера активирует окно первого, а не открывает новую копию.
+tauri-plugin-single-instance = "2"
+# Системные диалоги: выбор папки установки.
+tauri-plugin-dialog = "2"
+# Открытие страницы проекта в браузере по умолчанию (кнопка «GitHub проекта»).
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+window-vibrancy = "0.5"
+# SQLite (sc.db). bundled: SQLite собирается в exe — системная sqlite3.dll на Windows не нужна,
+# и версия известна заранее (STRICT-таблицы требуют SQLite 3.37+).
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-version = "0.1"
