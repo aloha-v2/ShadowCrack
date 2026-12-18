@@ -41,6 +41,7 @@
   "cache.clear": "Clear cache",
   "cache.freed": "Freed",
   "cache.alreadyEmpty": "Cache is already empty",
+  "cache.notDeleted": "Not deleted",
   "cache.partial": "Some files are in use by another program, not deleted",
   "cache.error": "Could not clear the cache",
   "unit.b": "B",

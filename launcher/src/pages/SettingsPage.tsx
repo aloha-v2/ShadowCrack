@@ -65,7 +65,7 @@ export default function SettingsPage() {
             ]}
             value={settings?.theme ?? "dark"}
             onChange={(theme: Theme) => void update({ theme })}
-            disabled={!settings || saving}
+            disabled={!settings}
           />
         </SettingsRow>
         <SettingsRow label={t("settings.language")}>
@@ -74,7 +74,7 @@ export default function SettingsPage() {
             options={LANGUAGE_OPTIONS}
             value={language}
             onChange={(lang) => void update({ language: lang })}
-            disabled={!settings || saving}
+            disabled={!settings}
           />
         </SettingsRow>
         <CacheRow />

@@ -5,7 +5,6 @@
 :root {
   --bg-alpha: var(--alpha-solid);
   --window-bg: rgb(var(--bg-rgb) / var(--bg-alpha));
-  --window-border: var(--border);
 }
 
 :root[data-backdrop="mica"] {
@@ -22,23 +21,6 @@
 
 :root[data-backdrop="acrylic"][data-ready="true"] {
   --bg-alpha: var(--alpha-acrylic-ready);
-}
-
-/* Пока окно меняет размер, фон почти непрозрачный: размытие Windows запаздывает за размером окна.
-   Правило стоит после остальных — при равной специфичности оно побеждает. */
-:root[data-backdrop="mica"][data-resizing="true"],
-:root[data-backdrop="acrylic"][data-resizing="true"] {
-  --bg-alpha: var(--alpha-resizing);
-}
-
-:root[data-resizing="true"] .window {
-  transition: none;
-}
-
-/* В развёрнутом окне скругление и рамка не нужны */
-:root[data-maximized="true"] {
-  --window-radius: 0px;
-  --window-border: transparent;
 }
 
 html,
@@ -62,10 +44,18 @@ body {
   box-sizing: border-box;
   height: 100%;
   overflow: hidden;
-  background: var(--window-bg);
-  border: 1px solid var(--window-border);
+  /* Без второй рамки поверх системной. Изменение размера не меняет заливку. */
+  background-color: var(--window-bg);
   border-radius: var(--window-radius);
-  transition: background-color 1.2s ease;
+}
+
+/* До показа окна не анимируем выбор фона. Долгое затемнение — только на старте. */
+:root[data-ready="true"] .window {
+  transition: background-color var(--theme-fade);
+}
+
+:root[data-ready="true"] .window--opening {
+  transition-duration: 1.2s;
 }
 
 .content {
@@ -619,21 +609,55 @@ button:focus-visible,
   user-select: text;
 }
 
-/* Итог действия внутри строки настроек («Очистить кэш», T-1.6) */
-.settings-status {
-  display: block;
-  margin-top: 2px;
-  color: var(--text);
-  user-select: text;
+/* Один и тот же ряд до, во время и после очистки: размер остаётся видимым.
+   Даже длинная ошибка с путём не сдвигает кнопку и раздел «О приложении». */
+.cache-summary {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
-.settings-status--error {
+.cache-summary .settings-number {
+  flex: none;
+}
+
+.cache-result {
+  min-width: 0;
+  color: var(--text);
+  user-select: text;
+  transition: opacity 0.18s ease var(--busy-delay, 0s), color var(--theme-fade);
+}
+
+.cache-result[aria-busy="true"] {
+  opacity: 0.55;
+  --busy-delay: 0.15s;
+}
+
+.cache-result--error {
   color: var(--danger);
 }
 
-/* Числа в пояснениях не «прыгают» при обновлении */
-.settings-number {
-  font-variant-numeric: tabular-nums;
+.cache-result__message {
+  display: block;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: cache-notice 0.3s var(--ease-out) both;
+}
+
+@keyframes cache-notice {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* Раздел настроек с подзаголовком («О приложении», T-1.5) */
@@ -655,6 +679,18 @@ button:focus-visible,
   user-select: text;
 }
 
+/* Синхронная смена палитры настроек и заливки окна, без вспышки контрастного текста. */
+body,
+.dock,
+.settings-panel,
+.settings-row,
+.settings-row__label,
+.settings-row__hint,
+.settings-value {
+  transition: color var(--theme-fade), border-color var(--theme-fade),
+    background-color var(--theme-fade);
+}
+
 /* ---------- Кнопка ---------- */
 .button {
   height: 30px;
@@ -668,7 +704,8 @@ button:focus-visible,
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   cursor: default;
-  transition: background-color 0.2s var(--ease-out), border-color 0.2s var(--ease-out), transform 0.12s var(--ease-out);
+  transition: background-color 0.2s var(--ease-out), border-color 0.2s var(--ease-out),
+    transform 0.12s var(--ease-out), opacity 0.18s ease var(--busy-delay, 0s), color var(--theme-fade);
 }
 
 .button:hover:enabled {
@@ -684,42 +721,45 @@ button:focus-visible,
   inset: -1.6%;
 }
 
+/* Не мигаем при быстрых IPC-ответах. Блокировка кликов при этом мгновенная. */
 .button:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
+  --busy-delay: 0.15s;
 }
 
-/* Сегментный переключатель: настоящие radio-кнопки (невидимые, поверх подписи).
-   Выделение — один скользящий индикатор, как в доке, но быстрее: переключатель маленький,
-   и 0,38 с как в доке здесь выглядит медленно. */
+/* Одна капсула в первой колонке, шаг — ширина колонки плюс зазор. Сетка сама
+   подстраивается под текст; движение по ней не требует перерасчёта раскладки. */
 .segmented {
-  --segmented-pad: 3px;
-  position: relative; /* дорожка индикатора: от её начала отсчитываются варианты */
-  display: inline-flex;
-  gap: 2px;
-  padding: var(--segmented-pad);
+  --segment-gap: 2px;
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: var(--segment-gap);
+  padding: 3px;
+  vertical-align: middle;
   background: var(--track);
   border-radius: 999px;
+  transition: background-color var(--theme-fade), opacity 0.18s ease;
 }
 
 .segmented__indicator {
   position: absolute;
-  top: var(--segmented-pad);
-  bottom: var(--segmented-pad);
-  left: 0;
+  grid-area: 1 / 1 / 2 / 2;
+  inset: 0;
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent-edge);
   border-radius: 999px;
   pointer-events: none;
-  will-change: transform, width;
-}
-
-.segmented__indicator--animated {
-  transition: transform 0.22s var(--ease-out), width 0.22s var(--ease-out);
+  transition: transform var(--segment-slide), background-color var(--theme-fade),
+    box-shadow var(--theme-fade);
 }
 
 .segmented__option {
   position: relative;
-  display: inline-flex;
+  display: flex;
+  justify-content: center;
+  min-width: 76px;
 }
 
 .segmented__input {
@@ -734,14 +774,17 @@ button:focus-visible,
 
 .segmented__label {
   display: flex;
+  flex: 1;
   align-items: center;
+  justify-content: center;
+  border-radius: 999px;
   height: 28px;
-  padding: 0 12px;
+  padding: 0 10px;
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   color: var(--text-muted);
-  transition: color 0.2s var(--ease-out); /* фон выбранной рисует индикатор */
+  transition: color var(--theme-fade);
 }
 
 .segmented__input:not(:checked):hover + .segmented__label {
@@ -763,13 +806,27 @@ button:focus-visible,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cache-result__message {
+    animation: none;
+  }
+
+  :root[data-ready="true"] .window,
+  body,
+  .dock,
+  .settings-panel,
+  .settings-row,
+  .settings-row__label,
+  .settings-row__hint,
+  .settings-value,
+  .cache-result,
   .dock__indicator--animated,
-  .segmented__indicator--animated,
+  .segmented,
+  .segmented__indicator,
   .search,
   .dock-bar,
   .segmented__label,
   .button {
-    transition-duration: 0.01ms;
+    transition: none;
   }
 
   .layer--in-right,

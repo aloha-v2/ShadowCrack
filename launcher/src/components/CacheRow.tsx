@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import SettingsRow from "./SettingsRow";
 import { useT } from "../i18n";
 import { clearCache, getCacheSize, type ClearReport } from "../lib/cache";
@@ -19,6 +19,7 @@ export default function CacheRow() {
   const [size, setSize] = useState<Size>(null);
   const [clearing, setClearing] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [noticeId, setNoticeId] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -41,8 +42,9 @@ export default function CacheRow() {
   }, []);
 
   const clear = async (): Promise<void> => {
+    if (clearing) return;
+    // До ответа оставляем предыдущий результат на месте, даже при повторном клике.
     setClearing(true);
-    setOutcome(null);
     try {
       const report = await clearCache();
       setSize(report.remaining_bytes);
@@ -51,6 +53,8 @@ export default function CacheRow() {
       reportError("clear_cache", err);
       setOutcome({ ok: false, error: String(err) });
     } finally {
+      // Новый ключ повторяет анимацию, даже если кэш уже был пуст.
+      setNoticeId((id) => id + 1);
       setClearing(false);
     }
   };
@@ -64,38 +68,45 @@ export default function CacheRow() {
     sizeText = formatBytes(size);
   }
 
-  let message: ReactNode = null;
+  let message = "";
+  let detail: string | undefined;
+  const isError = outcome !== null && (!outcome.ok || outcome.report.failed > 0);
   if (outcome && !outcome.ok) {
-    message = (
-      <span className="settings-status settings-status--error" role="alert">
-        {t("cache.error")}: {outcome.error}
-      </span>
-    );
-  } else if (outcome && outcome.report.failed > 0) {
-    message = (
-      <span className="settings-status settings-status--error" role="alert">
-        {t("cache.freed")}: {formatBytes(outcome.report.freed_bytes)}. {t("cache.partial")}:{" "}
-        {formatBytes(outcome.report.remaining_bytes)}
-      </span>
-    );
+    message = `${t("cache.error")}: ${outcome.error}`;
   } else if (outcome) {
-    message = (
-      <span className="settings-status" role="status">
-        {outcome.report.freed_bytes === 0
-          ? t("cache.alreadyEmpty")
-          : `${t("cache.freed")}: ${formatBytes(outcome.report.freed_bytes)}`}
-      </span>
-    );
+    const { freed_bytes, failed, remaining_bytes } = outcome.report;
+    const freed = `${t("cache.freed")}: ${formatBytes(freed_bytes)}`;
+    if (failed > 0) {
+      const left = formatBytes(remaining_bytes);
+      message = `${freed}. ${t("cache.notDeleted")}: ${left}`;
+      detail = `${freed}. ${t("cache.partial")}: ${left}`;
+    } else {
+      message = freed_bytes === 0 ? t("cache.alreadyEmpty") : freed;
+    }
   }
 
   return (
     <SettingsRow
       label={t("cache.title")}
       hint={
-        <>
-          {t("cache.size")}: <span className="settings-number">{sizeText}</span>
-          {message}
-        </>
+        <div className="cache-summary">
+          <span className="settings-number">
+            {t("cache.size")}: {sizeText}
+          </span>
+          <span
+            className={`cache-result${isError ? " cache-result--error" : ""}`}
+            role={isError ? "alert" : "status"}
+            aria-atomic="true"
+            aria-label={detail}
+            aria-busy={clearing}
+          >
+            {message && (
+              <span key={noticeId} className="cache-result__message" title={detail ?? message}>
+                {message}
+              </span>
+            )}
+          </span>
+        </div>
       }
     >
       <button

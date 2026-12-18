@@ -41,6 +41,7 @@
   "cache.clear": "Очистить кэш",
   "cache.freed": "Освобождено",
   "cache.alreadyEmpty": "Кэш уже пуст",
+  "cache.notDeleted": "Не удалено",
   "cache.partial": "Часть файлов занята другой программой, не удалено",
   "cache.error": "Не удалось очистить кэш",
   "unit.b": "Б",

@@ -15,7 +15,7 @@ pub enum Backdrop {
     Solid,
 }
 
-/// Что фронту нужно знать об окне: какой эффект включён и какой радиус углов рисовать в CSS.
+/// Ненулевой `radius` нужен только для запасного CSS-скругления без нативной рамки.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct WindowStyle {
     pub backdrop: Backdrop,
@@ -35,14 +35,13 @@ const WIN10_ACRYLIC_BUILD: u32 = 17763;
 #[cfg(windows)]
 const PREFER_MICA_ON_WIN11: bool = false;
 
-/// Радиус, которым Windows 11 скругляет окна сама (DWMWCP_ROUND).
-#[cfg(windows)]
-const WIN11_NATIVE_RADIUS: u32 = 8;
-/// Радиус для непрозрачного окна без эффектов — тут углы действительно прозрачные.
+/// Запасное скругление непрозрачного окна там, где углами не управляет DWM.
 const SOLID_RADIUS: u32 = 18;
 
+/// Настраиваем один раз. DWM обрезает весь WebView вместе с Acrylic/Mica и сам
+/// снимает скругление при привязке (Snap) и разворачивании окна.
 #[cfg(windows)]
-fn round_corners(window: &WebviewWindow) -> bool {
+fn configure_frame(window: &WebviewWindow) -> bool {
     use std::ffi::c_void;
 
     #[link(name = "dwmapi")]
@@ -56,7 +55,9 @@ fn round_corners(window: &WebviewWindow) -> bool {
     }
 
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-    const DWMWCP_ROUND: i32 = 2;
+    const DWMWCP_ROUND: u32 = 2;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xffff_fffe;
 
     let hwnd = match window.hwnd() {
         Ok(hwnd) => hwnd,
@@ -65,16 +66,23 @@ fn round_corners(window: &WebviewWindow) -> bool {
             return false;
         }
     };
-    let preference = DWMWCP_ROUND;
-    // SAFETY: hwnd принадлежит живому окну, указатель на `preference` валиден на время вызова.
-    let hr = unsafe {
-        DwmSetWindowAttribute(
-            hwnd.0 as _,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &preference as *const i32 as *const c_void,
-            std::mem::size_of::<i32>() as u32,
-        )
+    let set = |attribute: u32, value: u32| {
+        // SAFETY: HWND принадлежит живому окну; DWM синхронно читает 4 байта
+        // (COLORREF или DWM_WINDOW_CORNER_PREFERENCE) по валидному указателю.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd.0,
+                attribute,
+                std::ptr::from_ref(&value).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        }
     };
+    let border = set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+    if border < 0 {
+        logging::warn(format!("Не удалось убрать рамку DWM (HRESULT {border:#x})"));
+    }
+    let hr = set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
     if hr < 0 {
         logging::warn(format!("Скругление углов не применилось (HRESULT {hr:#x})"));
     }
@@ -108,7 +116,6 @@ fn try_acrylic(window: &WebviewWindow) -> bool {
 pub fn apply(window: &WebviewWindow) -> WindowStyle {
     let build = windows_version::OsVersion::current().build;
     let is_win11 = build >= WIN11_BUILD;
-    let rounded = is_win11 && round_corners(window);
 
     let mut backdrop = Backdrop::Solid;
     if is_win11 && PREFER_MICA_ON_WIN11 && try_mica(window) {
@@ -119,12 +126,12 @@ pub fn apply(window: &WebviewWindow) -> WindowStyle {
         backdrop = Backdrop::Mica;
     }
 
-    let radius = if rounded {
-        WIN11_NATIVE_RADIUS
-    } else if backdrop == Backdrop::Solid {
+    let native_frame = is_win11 && configure_frame(window);
+    // CSS всегда заполняет нативную рамку до края. Второе скругление в WebView
+    // оставляло в квадратных углах Snap видимые участки нетонированного Acrylic.
+    let radius = if !native_frame && backdrop == Backdrop::Solid {
         SOLID_RADIUS
     } else {
-        // Эффект закрашивает весь прямоугольник, а система углы не скругляет — рисуем квадратное окно.
         0
     };
 

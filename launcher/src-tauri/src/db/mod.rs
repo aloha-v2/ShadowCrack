@@ -4,14 +4,14 @@
 //! Версия схемы хранится в самой базе (`PRAGMA user_version`). Шаг миграции выполняется
 //! в одной транзакции вместе с повышением версии: он применяется целиком или не применяется вовсе.
 
-use std::ffi::OsString;
+use std::ffi::{c_int, OsString};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::{ffi, Connection, ErrorCode};
 
 use crate::error::{AppError, AppResult};
 use crate::logging;
@@ -21,6 +21,9 @@ pub const FILE_NAME: &str = "sc.db";
 
 /// Сколько ждать, пока база занята другой записью, прежде чем вернуть ошибку.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// С этих 16 байт начинается любой файл базы SQLite.
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 
 /// Шаги миграции по порядку: шаг с индексом `i` переводит схему с версии `i` на `i + 1`,
 /// так что текущая версия схемы — `MIGRATIONS.len()`. Выпущенный шаг больше не меняется:
@@ -96,10 +99,11 @@ pub struct Db {
 pub struct DbState(pub Mutex<Option<Db>>);
 
 impl Db {
-    /// Открывает `sc.db` в папке `dir` (папка и файл создаются при необходимости) и доводит
-    /// схему до текущей версии. Приложение запускается в любом случае: повреждённый файл
-    /// переносится в `sc.db.broken` и создаётся новый, а если файл не открывается вовсе —
-    /// работаем с временной базой в памяти. Всё это пишется в лог.
+    /// Открывает `sc.db` в папке `dir` (папка и файл создаются при необходимости), проверяет
+    /// заголовок файла и целостность базы и доводит схему до текущей версии. Приложение
+    /// запускается в любом случае: повреждённый файл переносится в `sc.db.broken` и создаётся
+    /// новый, а если файл не открывается вовсе — работаем с временной базой в памяти.
+    /// Всё это пишется в лог.
     /// `None` — только если не удалось создать даже базу в памяти.
     pub fn open(dir: &Path) -> Option<Db> {
         let path = dir.join(FILE_NAME);
@@ -131,20 +135,101 @@ impl Db {
             }
         }
     }
+
+    /// Закрывает базу. Закрытие последнего соединения переносит журнал `-wal` в сам `sc.db`
+    /// и удаляет журнал; без этого всё записанное за время работы осталось бы только в журнале.
+    pub fn close(self) {
+        let name = self.name();
+        match self.conn.close() {
+            Ok(()) => logging::info(format!("База {name} закрыта")),
+            Err((_conn, err)) => logging::warn(format!(
+                "База {name} закрыта с ошибкой: {err}. Журнал -wal остался и будет применён при следующем запуске"
+            )),
+        }
+    }
+
+    /// Как база называется в логе: путь к файлу или «в памяти».
+    fn name(&self) -> String {
+        match &self.path {
+            Some(path) => path.display().to_string(),
+            None => "в памяти".to_owned(),
+        }
+    }
+}
+
+impl DbState {
+    /// Закрывает базу при выходе из лаунчера (`RunEvent::Exit`). Tauri завершает процесс,
+    /// не удаляя состояние приложения, поэтому без явного закрытия соединение не закрывается
+    /// никогда и данные так и остаются в `sc.db-wal`. После вызова базы в состоянии нет.
+    pub fn close(&self) {
+        let db = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(db) = db {
+            db.close();
+        }
+    }
 }
 
 fn open_file(path: &Path) -> AppResult<Db> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
+    check_header(path)?;
     let mut conn = Connection::open(path)?;
     configure(&conn, true)?;
+    check_integrity(&conn)?;
     let migrated = migrate(&mut conn, MIGRATIONS)?;
     report(&conn, &path.display().to_string(), migrated)?;
     Ok(Db {
         conn,
         path: Some(path.to_path_buf()),
     })
+}
+
+/// Проверяет заголовок самого файла базы до того, как его откроет SQLite. Если рядом остался
+/// журнал `-wal` (лаунчер завершился, не закрыв базу), SQLite берёт первую страницу из журнала
+/// и не замечает, что сам `sc.db` испорчен, — поэтому заголовок читается здесь напрямую.
+/// Файла нет или он пустой — это новая база, не ошибка.
+fn check_header(path: &Path) -> AppResult<()> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let mut header = Vec::with_capacity(SQLITE_HEADER.len());
+    file.take(SQLITE_HEADER.len() as u64)
+        .read_to_end(&mut header)?;
+    if header.is_empty() || header == SQLITE_HEADER {
+        Ok(())
+    } else {
+        Err(sqlite_error(
+            ffi::SQLITE_NOTADB,
+            "файл не начинается с заголовка SQLite",
+        ))
+    }
+}
+
+/// Проверка структуры базы (`quick_check`: все страницы и записи, без сверки индексов
+/// с таблицами). Ловит порчу внутри файла: версия схемы лежит в заголовке, и без этой проверки
+/// база с испорченными страницами открывалась бы «без ошибок». База лаунчера маленькая —
+/// проверка занимает миллисекунды.
+fn check_integrity(conn: &Connection) -> AppResult<()> {
+    let first: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if first == "ok" {
+        Ok(())
+    } else {
+        Err(sqlite_error(
+            ffi::SQLITE_CORRUPT,
+            format!("проверка целостности не пройдена: {first}"),
+        ))
+    }
+}
+
+/// Ошибка с кодом SQLite: по коду `is_corrupt` отличает повреждённую базу от остальных ошибок.
+fn sqlite_error(code: c_int, message: impl Into<String>) -> AppError {
+    AppError::Db(rusqlite::Error::SqliteFailure(
+        ffi::Error::new(code),
+        Some(message.into()),
+    ))
 }
 
 fn open_memory() -> AppResult<Db> {
@@ -456,26 +541,140 @@ mod tests {
 
     #[test]
     fn corrupt_file_is_set_aside_and_replaced() {
-        let dir = TestDir::new("db-corrupt");
-        let path = dir.path().join(FILE_NAME);
-        let garbage = "это не база данных\n".repeat(200);
-        fs::write(&path, &garbage).unwrap();
+        // Длинный текст, короткий текст, почти заголовок SQLite.
+        let variants = [
+            "это не база данных\n".repeat(200),
+            "абв".to_owned(),
+            "SQLite format 2\0".to_owned(),
+        ];
+        for (i, garbage) in variants.iter().enumerate() {
+            let dir = TestDir::new(&format!("db-corrupt-{i}"));
+            let path = dir.path().join(FILE_NAME);
+            fs::write(&path, garbage).unwrap();
 
-        let db = Db::open(dir.path()).expect("база открыта");
+            let db = Db::open(dir.path()).expect("база открыта");
+            assert_eq!(db.path.as_deref(), Some(path.as_path()), "вариант {i}");
+            assert_eq!(tables(&db.conn), TABLES, "вариант {i}");
+            assert_eq!(
+                &fs::read_to_string(with_suffix(&path, ".broken")).unwrap(),
+                garbage,
+                "вариант {i}"
+            );
+            drop(db);
+            // Новая база — настоящая: следующий запуск открывает её без приключений.
+            let db = Db::open(dir.path()).expect("база открыта");
+            assert!(db.path.is_some(), "вариант {i}");
+            assert_eq!(
+                &fs::read_to_string(with_suffix(&path, ".broken")).unwrap(),
+                garbage,
+                "вариант {i}"
+            );
+        }
+    }
+
+    /// Проверка T-1.4 на Windows: лаунчер закрылся, не закрыв базу (так было до `DbState::close`,
+    /// так бывает и при снятии процесса), все данные остались в `sc.db-wal`, а `sc.db` затёрли
+    /// текстом. SQLite читает первую страницу из журнала и открыл бы такую базу «без ошибок».
+    #[test]
+    fn garbage_file_with_leftover_wal_is_set_aside() {
+        let live = TestDir::new("db-wal-live");
+        let crashed = TestDir::new("db-wal-crashed");
+        let db = Db::open(live.path()).expect("база открыта");
+        db.conn
+            .execute("INSERT INTO kv (key, value) VALUES ('k', 'v')", [])
+            .unwrap();
+        // Копия файлов открытой базы — то, что остаётся на диске после аварийного выхода.
+        for name in [FILE_NAME, "sc.db-wal"] {
+            fs::copy(live.path().join(name), crashed.path().join(name)).unwrap();
+        }
+        let path = crashed.path().join(FILE_NAME);
+        let garbage = "фывапролд random text";
+        fs::write(&path, garbage).unwrap();
+
+        let db = Db::open(crashed.path()).expect("база открыта");
         assert_eq!(db.path.as_deref(), Some(path.as_path()));
         assert_eq!(tables(&db.conn), TABLES);
         assert_eq!(
-            fs::read_to_string(with_suffix(&path, ".broken")).unwrap(),
-            garbage
+            count(&db.conn, "kv"),
+            0,
+            "база новая, а не собранная из журнала"
         );
-        drop(db);
-        // Новая база — настоящая: следующий запуск открывает её без приключений.
-        let db = Db::open(dir.path()).expect("база открыта");
-        assert!(db.path.is_some());
         assert_eq!(
             fs::read_to_string(with_suffix(&path, ".broken")).unwrap(),
             garbage
         );
+        // Журнал старой базы отложен вместе с ней: данные можно достать вручную.
+        assert!(with_suffix(&path, ".broken-wal").is_file());
+    }
+
+    #[test]
+    fn damaged_page_is_set_aside() {
+        let dir = TestDir::new("db-damaged-page");
+        let path = dir.path().join(FILE_NAME);
+        {
+            let db = Db::open(dir.path()).expect("база открыта");
+            for i in 0..200 {
+                db.conn
+                    .execute(
+                        "INSERT INTO kv (key, value) VALUES (?1, ?2)",
+                        (format!("key-{i}"), "x".repeat(100)),
+                    )
+                    .unwrap();
+            }
+            db.close();
+        }
+        // Заголовок и версия схемы целы, испорчена последняя страница с данными.
+        let mut bytes = fs::read(&path).unwrap();
+        let page = 4096;
+        assert!(bytes.len() >= 3 * page, "данные заняли несколько страниц");
+        let last = bytes.len() - page;
+        bytes[last..].fill(0xAB);
+        fs::write(&path, &bytes).unwrap();
+
+        let db = Db::open(dir.path()).expect("база открыта");
+        assert_eq!(db.path.as_deref(), Some(path.as_path()));
+        assert_eq!(count(&db.conn, "kv"), 0);
+        assert_eq!(fs::read(with_suffix(&path, ".broken")).unwrap(), bytes);
+    }
+
+    #[test]
+    fn empty_file_is_a_new_database() {
+        let dir = TestDir::new("db-empty-file");
+        let path = dir.path().join(FILE_NAME);
+        fs::write(&path, "").unwrap();
+        let db = Db::open(dir.path()).expect("база открыта");
+        assert_eq!(db.path.as_deref(), Some(path.as_path()));
+        assert_eq!(tables(&db.conn), TABLES);
+        assert!(!with_suffix(&path, ".broken").exists());
+    }
+
+    #[test]
+    fn close_moves_journal_into_main_file() {
+        let dir = TestDir::new("db-close");
+        let copy = TestDir::new("db-close-copy");
+        let path = dir.path().join(FILE_NAME);
+        let db = Db::open(dir.path()).expect("база открыта");
+        db.conn
+            .execute("INSERT INTO kv (key, value) VALUES ('k', 'v')", [])
+            .unwrap();
+        assert!(with_suffix(&path, "-wal").is_file());
+        db.close();
+        assert!(!with_suffix(&path, "-wal").exists());
+        // Всё записанное — в самом `sc.db`: его одного достаточно.
+        fs::copy(&path, copy.path().join(FILE_NAME)).unwrap();
+        let db = Db::open(copy.path()).expect("база открыта");
+        assert_eq!(count(&db.conn, "kv"), 1);
+        assert!(!copy.path().join("sc.db.broken").exists());
+    }
+
+    #[test]
+    fn state_close_takes_database_out() {
+        let dir = TestDir::new("db-state-close");
+        let state = DbState(Mutex::new(Db::open(dir.path())));
+        state.close();
+        assert!(state.0.lock().unwrap().is_none());
+        assert!(!dir.path().join("sc.db-wal").exists());
+        state.close(); // второй вызов ничего не делает
     }
 
     #[test]

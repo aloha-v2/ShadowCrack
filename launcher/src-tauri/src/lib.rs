@@ -48,7 +48,7 @@ fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
 pub fn run() {
     // single-instance регистрируется первым: плагины настраиваются по порядку,
     // и второй экземпляр должен завершиться до остальной настройки приложения.
-    let result = tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(single_instance())
         // Системные диалоги (выбор папки установки); разрешение — в capabilities/default.json.
         .plugin(tauri_plugin_dialog::init())
@@ -97,7 +97,7 @@ pub fn run() {
                 .ok_or("главное окно не найдено")?;
             let style = backdrop::apply(&window);
             logging::info(format!(
-                "Стиль окна: эффект {:?}, радиус {} px",
+                "Стиль окна: эффект {:?}, радиус CSS {} px",
                 style.backdrop, style.radius
             ));
             app.manage(backdrop::WindowStyleState(style));
@@ -107,6 +107,10 @@ pub fn run() {
             let fallback = window.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(4));
+                // Не трогаем уже показанное окно: оно может быть закреплено или свёрнуто.
+                if fallback.is_visible().unwrap_or(false) {
+                    return;
+                }
                 if let Err(err) = fallback.show() {
                     logging::warn(format!("Не удалось показать окно: {err}"));
                 }
@@ -123,12 +127,24 @@ pub fn run() {
             settings::get_settings,
             settings::update_settings
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
 
-    if let Err(err) = result {
-        logging::error(format!(
-            "Критическая ошибка запуска приложения ShadowCrack: {err}"
-        ));
-        std::process::exit(1);
-    }
+    let app = match app {
+        Ok(app) => app,
+        Err(err) => {
+            logging::error(format!(
+                "Критическая ошибка запуска приложения ShadowCrack: {err}"
+            ));
+            std::process::exit(1);
+        }
+    };
+    app.run(|app, event| {
+        // Tauri завершает процесс, не удаляя состояние приложения, поэтому базу закрываем сами:
+        // иначе всё записанное остаётся только в журнале `sc.db-wal`, а не в самом `sc.db`.
+        if let tauri::RunEvent::Exit = event {
+            if let Some(db) = app.try_state::<db::DbState>() {
+                db.close();
+            }
+        }
+    });
 }
